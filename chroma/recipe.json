@@ -1,0 +1,94 @@
+{
+  "about": "Chroma, the OP-XY's ethereal stereo console after the Chroma Console (ModFX v1.9.3), as an open-field effect: its own code unchanged at 44.1 kHz in 64-frame blocks, added to the sound at a send level, with its OP-XY screen drawn in colour.",
+  "name": "chroma",
+  "version": 1,
+  "interface": 1,
+  "build": "op1f_chroma",
+  "sources": [
+    "@build/pack.cpp.o",
+    "@build/fx.cpp.o",
+    "@build/display.cpp.o",
+    "@build/memory.cpp.o",
+    "@common/opxy/divide.s",
+    "@common/stack.s",
+    "@build/chroma_card.s"
+  ],
+  "works_with": [],
+  "serves": [],
+  "exports": [],
+  "pictures": [],
+  "card": {
+    "level": 10,
+    "frame": "chroma_frame",
+    "pick": null,
+    "pictures": false,
+    "input": "chroma_input",
+    "folders": [],
+    "asks": [
+      {
+        "kind": "effect",
+        "name": "chroma",
+        "rides": "cwo",
+        "mono": false,
+        "tails": true,
+        "cycles": 84000,
+        "state_bytes": 393216,
+        "state_align": 32,
+        "process": "chroma_process",
+        "reset": null,
+        "shown": "chroma_shown",
+        "params": [
+          {
+            "name": "charactr",
+            "low": 0,
+            "high": 32767,
+            "start": 9830
+          },
+          {
+            "name": "movement",
+            "low": 0,
+            "high": 32767,
+            "start": 11468
+          },
+          {
+            "name": "diffuse",
+            "low": 0,
+            "high": 32767,
+            "start": 16384
+          },
+          {
+            "name": "texture",
+            "low": 0,
+            "high": 32767,
+            "start": 16384
+          }
+        ]
+      },
+      {
+        "kind": "keeps",
+        "name": "chroma",
+        "changed": "chroma_changed",
+        "keys": [
+          {
+            "name": "chroma_row",
+            "files": [
+              "synth",
+              "drum",
+              "master"
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "memory",
+        "name": "chroma_page",
+        "bytes": 917504,
+        "align": 32
+      }
+    ]
+  },
+  "marks": [],
+  "named": true,
+  "sum": true,
+  "path": null
+}

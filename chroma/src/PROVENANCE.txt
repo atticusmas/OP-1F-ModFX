@@ -1,0 +1,16 @@
+The files in this folder are chroma as released in OP-XY ModFX v1.9.3 (https://github.com/mmockett/OP-XY-ModFX),
+folder chroma/, at tag v1.9.3 (commit e384b61), copied unchanged. Do not edit them: copy a new release over them and record it here.
+
+    LICENSE                blob 4880be3fe939b20920ce09b358b17f03289d63e0
+    README.md              blob 8347b6d52fa02ae4a355fc4a10a44d35c2ed464d
+    core.h                 blob c9ad25c797dcbd3ea6ec4b62cb56da05dcec278d
+    definition.json        blob bd96cf25899f0c05adcfbd74ad0681d6bf924bc3
+    display.cpp            blob 2acb5983f0ce6e962046394a65ec98abdab623ca
+    display.h              blob 0a04aef8e30e04dd5342607e4c48763836519365
+    fx.cpp                 blob cbc12c552808c4c1b1d883666e0679a8aa65202c
+    machine.json           blob 68ce9baa02686be36be8ffd827a82daaa1d92ab3
+    panel.h                blob 68445707874627cd0ccfd35027a43972e2da8c25
+    panel.svg.fragment     blob 88a9356f6d7b5fafcc79a30caec049add3265ebb
+    tables.h               blob 7a448e091f59968628cef0324251c704fa2b0b2a
+
+MIT licence, Copyright (c) 2026 Max Mockett: LICENSE in this folder.

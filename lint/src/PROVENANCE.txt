@@ -1,0 +1,16 @@
+The files in this folder are lint as released in OP-XY ModFX v1.9.3 (https://github.com/mmockett/OP-XY-ModFX),
+folder lint/, at tag v1.9.3 (commit e384b61), copied unchanged. Do not edit them: copy a new release over them and record it here.
+
+    LICENSE                blob 4880be3fe939b20920ce09b358b17f03289d63e0
+    README.md              blob b93df05e1b03dd6696b7c8e1fd87a29b8d89ada9
+    core.h                 blob 0e8c2b7d39c8d0f64385a156a7a2947e49597bcd
+    definition.json        blob bba5609433e6283f52e61d994a4af262082637bf
+    display.cpp            blob 521e1fb6d09107627f259fdd492c43b3d3489a13
+    display.h              blob 58f91d579a641a6d14ce9e7154e5563ccdc96da5
+    fx.cpp                 blob db7c68c6498ef2925b4d5d6243d1e168eb43a8e4
+    machine.json           blob c9cca97b0a224c45541677b66b1aaeb70a32f7b4
+    panel.h                blob db9bfe1f5d7327dbad71e3250649a75c905fdd16
+    panel.svg.fragment     blob 5b8aff9977ae09df529d0f9d7c840076095011a8
+    tables.h               blob f2fdd74fb0a9fed1c5270b1ce80e5afcabf24db7
+
+MIT licence, Copyright (c) 2026 Max Mockett: LICENSE in this folder.

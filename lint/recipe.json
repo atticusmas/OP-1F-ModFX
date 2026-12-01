@@ -1,0 +1,94 @@
+{
+  "about": "Lint, the OP-XY's 1970s effects box after the Dust Collector (ModFX v1.9.3), as an open-field effect: its own code unchanged at 44.1 kHz in 64-frame blocks, added to the sound at a send level, with its OP-XY screen drawn in colour.",
+  "name": "lint",
+  "version": 1,
+  "interface": 1,
+  "build": "op1f_lint",
+  "sources": [
+    "@build/pack.cpp.o",
+    "@build/fx.cpp.o",
+    "@build/display.cpp.o",
+    "@build/memory.cpp.o",
+    "@common/opxy/divide.s",
+    "@common/stack.s",
+    "@build/lint_card.s"
+  ],
+  "works_with": [],
+  "serves": [],
+  "exports": [],
+  "pictures": [],
+  "card": {
+    "level": 10,
+    "frame": "lint_frame",
+    "pick": null,
+    "pictures": false,
+    "input": "lint_input",
+    "folders": [],
+    "asks": [
+      {
+        "kind": "effect",
+        "name": "lint",
+        "rides": "spring",
+        "mono": false,
+        "tails": true,
+        "cycles": 72000,
+        "state_bytes": 172032,
+        "state_align": 32,
+        "process": "lint_process",
+        "reset": null,
+        "shown": "lint_shown",
+        "params": [
+          {
+            "name": "dust",
+            "low": 0,
+            "high": 32767,
+            "start": 8192
+          },
+          {
+            "name": "phase",
+            "low": 0,
+            "high": 32767,
+            "start": 0
+          },
+          {
+            "name": "echo",
+            "low": 0,
+            "high": 32767,
+            "start": 9830
+          },
+          {
+            "name": "spring",
+            "low": 0,
+            "high": 32767,
+            "start": 11468
+          }
+        ]
+      },
+      {
+        "kind": "keeps",
+        "name": "lint",
+        "changed": "lint_changed",
+        "keys": [
+          {
+            "name": "lint_row",
+            "files": [
+              "synth",
+              "drum",
+              "master"
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "memory",
+        "name": "lint_page",
+        "bytes": 917504,
+        "align": 32
+      }
+    ]
+  },
+  "marks": [],
+  "named": true,
+  "sum": true,
+  "path": null
+}
