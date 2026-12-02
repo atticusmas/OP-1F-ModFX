@@ -271,6 +271,20 @@ struct StageRaw {
 };
 static_assert(sizeof(StageRaw) == 60, "stage_raw.s's offsets");
 extern "C" void chroma_stage_raw(StageRaw* a);
+// Cass's frames read raw (cass_raw.s): the same words as cass_frames<Raw>.
+struct CassRaw {
+    i32* words;
+    i32* l;
+    i32* r;
+    u32 w;
+    i32 d[2], step[2], bump[2], loss[2];
+    u32 noise, drop[2];
+    i32 drive_q12, drive_limit, loss_pole, hiss_shift, floor, top, bottom;
+    u32 mask;
+    i32 bump_pole, scratch[2];
+};
+static_assert(sizeof(CassRaw) == 104, "cass_raw.s's offsets");
+extern "C" void chroma_cass_raw(CassRaw* a);
 #endif
 
 struct Box {
@@ -1346,7 +1360,44 @@ struct Box {
             if (m.book[kTextureLine].falls) cass_frames<Safe>(step, drive, loss, hiss);
             else cass_frames<Fresh>(step, drive, loss, hiss);
         } else {
+#if defined(__bfin__)
+            CassRaw a;
+            a.words = line[kTextureLine];
+            a.l = l;
+            a.r = r;
+            a.w = m.write[kTextureLine];
+            a.d[0] = m.ramp[8];
+            a.d[1] = m.ramp[9];
+            a.step[0] = step[0];
+            a.step[1] = step[1];
+            a.bump[0] = m.audio.tape_bump[0];
+            a.bump[1] = m.audio.tape_bump[1];
+            a.loss[0] = m.audio.tape_loss[0];
+            a.loss[1] = m.audio.tape_loss[1];
+            a.noise = s.noise;
+            a.drop[0] = m.drop[0];
+            a.drop[1] = m.drop[1];
+            a.drive_q12 = drive.q12;
+            a.drive_limit = drive.limit;
+            a.loss_pole = loss;
+            a.hiss_shift = hiss + 13;
+            a.floor = kMinimum + 1;
+            a.top = kMaximum;
+            a.bottom = kMinimum;
+            a.mask = kTextureFrames - 1;
+            a.bump_pole = 30379526;
+            chroma_cass_raw(&a);
+            m.audio.tape_bump[0] = a.bump[0];
+            m.audio.tape_bump[1] = a.bump[1];
+            m.audio.tape_loss[0] = a.loss[0];
+            m.audio.tape_loss[1] = a.loss[1];
+            s.noise = a.noise;
+            m.drop[0] = a.drop[0];
+            m.drop[1] = a.drop[1];
+            m.write[kTextureLine] = a.w;
+#else
             cass_frames<Raw>(step, drive, loss, hiss);
+#endif
         }
         m.ramp[8] = target0;
         m.ramp[9] = target1;
