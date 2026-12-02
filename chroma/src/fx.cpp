@@ -285,6 +285,18 @@ struct CassRaw {
 };
 static_assert(sizeof(CassRaw) == 104, "cass_raw.s's offsets");
 extern "C" void chroma_cass_raw(CassRaw* a);
+// Pitch's frames read raw (pitch_raw.s): the same words as pitch_frames<Raw>.
+struct PitchRaw {
+    i32* words;
+    i32* l;
+    i32* r;
+    u32 w, phase[2], inc[2], keep;
+    i32 round, mix;
+    u32 mask;
+    i32 scratch[3];
+};
+static_assert(sizeof(PitchRaw) == 60, "pitch_raw.s's offsets");
+extern "C" void chroma_pitch_raw(PitchRaw* a);
 #endif
 
 struct Box {
@@ -734,7 +746,27 @@ struct Box {
             if (m.book[kMoveLine].falls) pitch_frames<Safe>(amount, inc0, inc1, keep, round);
             else pitch_frames<Fresh>(amount, inc0, inc1, keep, round);
         } else {
+#if defined(__bfin__)
+            PitchRaw a;
+            a.words = line[kMoveLine];
+            a.l = l;
+            a.r = r;
+            a.w = m.write[kMoveLine];
+            a.phase[0] = m.pitch_phase[0];
+            a.phase[1] = m.pitch_phase[1];
+            a.inc[0] = static_cast<u32>(inc0);
+            a.inc[1] = static_cast<u32>(inc1);
+            a.keep = keep;
+            a.round = round;
+            a.mix = amount;
+            a.mask = kMoveFrames - 1;
+            chroma_pitch_raw(&a);
+            m.pitch_phase[0] = a.phase[0];
+            m.pitch_phase[1] = a.phase[1];
+            m.write[kMoveLine] = a.w;
+#else
             pitch_frames<Raw>(amount, inc0, inc1, keep, round);
+#endif
         }
     }
     template <int Mode> __attribute__((noinline)) void pitch_frames(i32 mix, i32 inc0, i32 inc1, u32 keep, i32 round) {
