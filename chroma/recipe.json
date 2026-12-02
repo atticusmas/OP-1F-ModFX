@@ -13,6 +13,7 @@
     "@chroma/src/cloud_raw.s",
     "@chroma/src/echo_raw.s",
     "@chroma/src/slice_raw.s",
+    "@chroma/src/stage_raw.s",
     "@common/opxy/divide.s",
     "@common/stack.s",
     "@build/chroma_card.s"

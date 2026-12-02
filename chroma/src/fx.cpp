@@ -263,6 +263,14 @@ struct CloudRaw {
 };
 static_assert(sizeof(CloudRaw) == 260, "cloud_raw.s's offsets");
 extern "C" void chroma_cloud_raw(CloudRaw* a);
+// The driven stage's channel (stage_raw.s): the same words as stage's loop.
+struct StageRaw {
+    i32* x;
+    const i32* table;
+    i32 drive_q12, drive_limit, makeup_q12, makeup_limit, loss, wet, post, in, held, floor, top, bottom, pole;
+};
+static_assert(sizeof(StageRaw) == 60, "stage_raw.s's offsets");
+extern "C" void chroma_stage_raw(StageRaw* a);
 #endif
 
 struct Box {
@@ -362,6 +370,29 @@ struct Box {
         for (u32 ch = 0; ch < 2; ++ch) {
             i32* x = channel[ch];
             const Gain g = drive[ch];
+#if defined(__bfin__)
+            StageRaw sr;
+            sr.x = x;
+            sr.table = table;
+            sr.drive_q12 = g.q12;
+            sr.drive_limit = g.limit;
+            sr.makeup_q12 = makeup.q12;
+            sr.makeup_limit = makeup.limit;
+            sr.loss = loss;
+            sr.wet = wet;
+            sr.post = a.post[ch];
+            sr.in = a.dc_in[ch];
+            sr.held = a.dc_out[ch];
+            sr.floor = kMinimum + 1;
+            sr.top = kMaximum;
+            sr.bottom = kMinimum;
+            sr.pole = 2134900000;
+            chroma_stage_raw(&sr);
+            a.post[ch] = sr.post;
+            a.dc_in[ch] = sr.in;
+            a.dc_out[ch] = sr.held;
+            continue;
+#endif
             i32 post = a.post[ch], in = a.dc_in[ch], held = a.dc_out[ch];
             // The curve first, then the filters: two loops, each with the registers it needs.
             i32 y[kN];
