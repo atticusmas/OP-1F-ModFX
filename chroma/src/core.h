@@ -48,6 +48,15 @@ struct Book {
     opxy::u8 by[kFalls];        // and the bits it fell
 };
 
+// Each line's level, kept so that every read can take a frame as it is. A line is written a whole block at a time from
+// its start (64 frames, Cloud 32 steps a line) and the working level falls only between blocks, so all of a block's
+// frames stand at one level: each block written notes the line's level (the bits it has fallen since the effect
+// started). Before a block reads a line, every block its reads can reach is brought to the level now, its frames
+// shifted down by the bits fallen since, or zeroed if never written (kNever): what the Book says each frame reads.
+const opxy::u8 kNever = 0x80;
+const opxy::u32 kMoveBlocks = kMoveFrames / 64, kDiffuseBlocks = kDiffuseFrames / 64, kTextureBlocks = kTextureFrames / 64;
+const opxy::u32 kCloudBlocks = 256;  // 32 steps each: 8,192 steps, past the farthest any of Cloud's reads reaches
+
 // All that doesn't fit the 472 bytes of State.
 struct Memory {
     Audio audio;
@@ -65,6 +74,11 @@ struct Memory {
     opxy::i32 last_time, bend;       // Time's last value, and the bend its turning puts on a slice
     opxy::u32 hold_count, drop[2];   // radio: frames left of its held sample and its dropouts
     Book book[3];                    // each line's
+    opxy::u32 level[3];              // the bits each line has fallen since its effect started
+    // Each block's level, a byte a block (kept in words, to be filled a word at a time): the move line's, the
+    // diffusion line's and the texture line's, then Cloud's twelve lines' (kCloudBlocks each).
+    opxy::u32 move_level[kMoveBlocks / 4], diffuse_level[kDiffuseBlocks / 4], texture_level[kTextureBlocks / 4];
+    opxy::u32 cloud_level[12 * kCloudBlocks / 4];
 };
 
 struct State {
