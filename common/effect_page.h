@@ -175,7 +175,7 @@ struct Page {
         }
         if (!said) {
             said = 1;
-            op1f_log(3, FX::tag(), 1, "%s: the OP-XY's effect as released, unchanged; its page drawn from its own screen code", FX::name());
+            op1f_log(3, FX::tag(), 1, "%s: the OP-XY's effect, its sound bit for bit as released; its page drawn from its own screen code", FX::name());
         }
         const u32 riding = op1f_riding(FX::card(), FX::ask());
         for (u32 i = 0; i < PLACES; ++i) {

@@ -1,7 +1,7 @@
 {
   "about": "Chroma, the OP-XY's ethereal stereo console after the Chroma Console (ModFX v1.9.3), as an open-field effect: its own code unchanged at 44.1 kHz in 64-frame blocks, added to the sound at a send level, with its OP-XY screen drawn in colour.",
   "name": "chroma",
-  "version": 1,
+  "version": 2,
   "interface": 1,
   "build": "op1f_chroma",
   "sources": [
@@ -9,6 +9,10 @@
     "@build/fx.cpp.o",
     "@build/display.cpp.o",
     "@build/memory.cpp.o",
+    "@chroma/src/back_raw.s",
+    "@chroma/src/cloud_raw.s",
+    "@chroma/src/echo_raw.s",
+    "@chroma/src/slice_raw.s",
     "@common/opxy/divide.s",
     "@common/stack.s",
     "@build/chroma_card.s"

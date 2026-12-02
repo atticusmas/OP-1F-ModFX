@@ -1,0 +1,77 @@
+floor (all off)	hash 0x0b182608
+char warm	hash 0xdb9b1b30
+char drive	hash 0xcd5c1f73
+char fuzz	hash 0x2090d27a
+char howl	hash 0x793376ba
+char swell	hash 0xef8ce32b
+move vibe	hash 0xd6cda719
+move twin	hash 0xdc324dce
+move swirl	hash 0x3a7f688d
+move trem	hash 0x8ca76418
+move pitch	hash 0xef6f41d6
+diff cloud	hash 0x78f6cdb8
+diff dusk	hash 0x091ae200
+diff tape	hash 0xf014772b
+diff slice	hash 0xb4deb25a
+diff back	hash 0xc28645ed
+tex tilt	hash 0xb2073f87
+tex low	hash 0x7880a4f2
+tex high	hash 0x3b3293a5
+tex press	hash 0xd531f45b
+tex cass	hash 0x6869a775
+tex worn	hash 0x0c7e50aa
+tex radio	hash 0x7b670257
+preset halo	hash 0xd1fdc2cb
+preset aurora	hash 0xb22eab2e
+preset static	hash 0x0719782f
+heavy drive-swirl-back-cass	hash 0xd9d5526a
+heavy howl-vibe-cloud-press	hash 0xd72bcf63
+heavy howl-swirl-back-press	hash 0x54372732
+heavy fuzz-pitch-slice-radio	hash 0xebc3b549
+heavy warm-twin-tape-worn	hash 0x078a3238
+heavy swell-trem-dusk-cass	hash 0x0380d7a7
+sweep char warm	hash 0xbe454955
+sweep char drive	hash 0x0f57252b
+sweep char fuzz	hash 0xf7badea3
+sweep char howl	hash 0x2a4c17d0
+sweep char swell	hash 0x04901cab
+sweep move vibe	hash 0x0aa152d2
+sweep move twin	hash 0x1956a743
+sweep move swirl	hash 0x0a53d20f
+sweep move trem	hash 0x7d638402
+sweep move pitch	hash 0x08798315
+sweep diff cloud	hash 0x9ebfff24
+sweep diff dusk	hash 0xbca89a74
+sweep diff tape	hash 0x14ca195b
+sweep diff slice	hash 0xb3c7009c
+sweep diff back	hash 0x99b63014
+sweep tex tilt	hash 0x90ad33fa
+sweep tex low	hash 0x6fd796e9
+sweep tex high	hash 0xcb09686b
+sweep tex press	hash 0x9b5e7649
+sweep tex cass	hash 0x4ba1659b
+sweep tex worn	hash 0x474907da
+sweep tex radio	hash 0x5c1011d6
+switching shift row	hash 0xc02b3546
+no tempo dusk-back	hash 0x2fa06b72
+no tempo tape	hash 0x6f1f0eab
+no tempo back	hash 0x69d1df75
+silent start drive-swirl-back-cass	hash 0xb0107525
+silent start swell-trem-cloud-low	hash 0x22e544d9
+silent start fuzz-pitch-slice-radio	hash 0x5e55795e
+silent 173.7 drive-swirl-back-cass	hash 0x603c4ca2
+rising drive-swirl-back-cass	hash 0x60932f7d
+rising swell-trem-cloud-low	hash 0xe8d8bfd6
+rising fuzz-pitch-slice-radio	hash 0x6caff37a
+rising warm-twin-dusk-press	hash 0x9fbb1e9c
+rising howl-vibe-tape-worn	hash 0xd22b4deb
+from cloud at 5 to drive-swirl-back-cass	hash 0xae206c5c
+from cloud at 60 to drive-swirl-back-cass	hash 0xd359f814
+from cloud at 5 to warm-twin-dusk-press	hash 0xf307eee6
+from cloud at 60 to fuzz-pitch-slice-radio	hash 0xe874e017
+loud drive-swirl-back-cass	hash 0xe5b38cda
+loud fuzz-pitch-slice-radio	hash 0x634600f9
+loud warm-twin-dusk-press	hash 0x28828cf8
+loud howl-vibe-tape-worn	hash 0xa6f53475
+silent 173.7 swell-trem-cloud-low	hash 0x477d3f91
+ALL 0xe2a358f3

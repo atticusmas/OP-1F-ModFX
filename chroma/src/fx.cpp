@@ -33,14 +33,17 @@ const u32 kLineFrames[3] = {kMoveFrames, kDiffuseFrames, kTextureFrames};
 // so after this many steps every word they can read has been written.
 const u32 kCloudSteps = 8192;
 // Cloud's reads reach at most 27,020 words into its ring (its last line's start
-// and length at size 1.6), so the ring's start is all it must clear.
-const u32 kCloudWords = 27136;
-static_assert(kDiffuseFrames / kClearChunk == 8 && kCloudWords % 8 == 0, "Cloud clears an eighth of what it uses each block it waits");
+// and length at size 1.6).
+static_assert(kDiffuseFrames / kClearChunk == 8, "a diffusion effect waits eight blocks, as when it cleared an eighth of its line a block");
 const u32 kFadeStep = 1u << 27;  // a module's start: eight blocks to fill its line, then eight of fade, about 12 ms each
 
 i32 add(i32 a, i32 b) { return opxy::q31::add(a, b); }  // saturating
 // Saturating, as add. -b would overflow at full negative scale, and flip the difference's sign.
-i32 sub(i32 a, i32 b) { return add(add(a, ~b), 1); }
+// add(add(a, ~b), 1) is the saturated a - b, held at -1 + 2^-31 at its foot: one subtraction and a max, the same word.
+i32 sub(i32 a, i32 b) {
+    const i32 d = opxy::q31::subtract(a, b);
+    return d > kMinimum + 1 ? d : kMinimum + 1;
+}
 i32 mul(i32 a, i32 b) { return opxy::q31::multiply(a, b); }
 i32 control(i32 word) { return word < 0 ? 0 : word; }
 u32 choice(i32 word, u32 count) { return ((static_cast<u32>(control(word)) >> 16) * count) >> 15; }
@@ -59,6 +62,9 @@ struct Gain {
         if (high < -limit) return kMinimum;
         return add(high * q12, (low * q12) >> 12);
     }
+    // apply for a gain under one (q12 below 4096), as the loops' feedback is: it never saturates, and its
+    // high * q12 + (low * q12 >> 12) is floor(x q12 / 2^12), which is one truncating multiply by q12 << 19.
+    i32 under_one(i32 x) const { return mul(x, q12 << 19); }
 };
 // A smooth clip: 1.5u - 0.5u^3, unity at full scale (and 1.5 near zero).
 i32 soft(i32 u) {
@@ -99,8 +105,6 @@ i32 wave(u32 phase) {
 }
 // The two samples of a frame, packed in a word, left high.
 i32 pack(i32 l, i32 r) { return static_cast<i32>((static_cast<u32>(l) & 0xffff0000u) | (static_cast<u32>(r) >> 16)); }
-i32 high_half(i32 word) { return static_cast<i32>(static_cast<u32>(word) & 0xffff0000u); }
-i32 low_half(i32 word) { return static_cast<i32>(static_cast<u32>(word) << 16); }
 // A triangle window: 0 at phase 0, 1 at the middle, 0 again.
 i32 window(u32 phase) { return static_cast<i32>(phase < 0x80000000u ? phase : ~phase); }
 
@@ -116,48 +120,69 @@ u32 clean(const Book& book, u32 count, u32 whole) {
 // and lowered at each fall.
 u32 fallen(const Book& book, bool full, u32 age, u32 count) {
     if (!full && age >= count) return 32;
+    // The falls run oldest first, each later than the last, so the ones a frame `age` back was written before are
+    // the newest few: counted from the newest, the first it was not written before ends them.
     u32 by = 0;
-    for (u32 k = 0; k < book.falls; ++k)
-        if (age >= count - book.at[k]) by += book.by[k];
+    for (u32 k = book.falls; k-- > 0;) {
+        if (age < count - book.at[k]) break;
+        by += book.by[k];
+    }
     return by;
 }
-// A line's frames. Safe reads go through its Book; the others, once no read can
-// reach a frame the Book has a say over, as they are.
-template <bool Safe> struct Reader {
+// How a block reads a line: Raw takes each frame as it is, where no read can reach a frame the Book has a say over;
+// Fresh, where the Book holds no fall, takes a frame never written as 0; Safe goes through the Book's falls. Fresh and
+// Safe read what the Book says, the same words; Fresh only skips the falls it does not have.
+enum { Raw, Fresh, Safe };
+// A frame's two samples, as 16-bit values: the left in the word's high half, the right in its low.
+i32 high16(i32 word) { return static_cast<opxy::i16>(static_cast<u32>(word) >> 16); }
+i32 low16(i32 word) { return static_cast<opxy::i16>(word); }
+template <int Mode> struct Reader {
     const i32* line;
     u32 mask;
     const Book& book;
     bool full;
-    i32 left(u32 p, u32 count) const {
-        const i32 h = high_half(line[p]);
-        if (!Safe) return h;
-        const u32 by = fallen(book, full, (count - 1 - p) & mask, count);
-        return by >= 32 ? 0 : high_half(h >> by);
+    // A sample at p, as the Book says it is now.
+    i32 at(i32 sample, u32 p, u32 count) const {
+        if (Mode == Raw) return sample;
+        const u32 age = (count - 1 - p) & mask;
+        if (Mode == Fresh) return !full && age >= count ? 0 : sample;
+        const u32 by = fallen(book, full, age, count);
+        return by >= 32 ? 0 : sample >> by;
     }
-    i32 right(u32 p, u32 count) const {
-        const i32 h = low_half(line[p]);
-        if (!Safe) return h;
-        const u32 by = fallen(book, full, (count - 1 - p) & mask, count);
-        return by >= 32 ? 0 : high_half(h >> by);
-    }
-    // As tap_left and tap_right, with `count` frames written.
+    // The line `delay` (Q8 frames) back from `write`, interpolated, with `count` frames written. In 16-bit samples
+    // and a Q8 part, as the high half of each frame shifted down 8 and weighed: the same word, without its 32-bit
+    // products.
     i32 tap_left(u32 write, u32 delay, u32 count) const {
-        const u32 back = write - (delay >> 8), part = delay & 255;
-        return (left(back & mask, count) >> 8) * static_cast<i32>(256 - part) + (left((back - 1) & mask, count) >> 8) * static_cast<i32>(part);
+        const u32 back = write - (delay >> 8), p0 = back & mask, p1 = (back - 1) & mask;
+        const i32 part = static_cast<i32>(delay & 255);
+        const i32 a = at(high16(line[p0]), p0, count), b = at(high16(line[p1]), p1, count);
+        return (a * (256 - part) + b * part) * 256;
     }
     i32 tap_right(u32 write, u32 delay, u32 count) const {
-        const u32 back = write - (delay >> 8), part = delay & 255;
-        return (right(back & mask, count) >> 8) * static_cast<i32>(256 - part) + (right((back - 1) & mask, count) >> 8) * static_cast<i32>(part);
+        const u32 back = write - (delay >> 8), p0 = back & mask, p1 = (back - 1) & mask;
+        const i32 part = static_cast<i32>(delay & 255);
+        const i32 a = at(low16(line[p0]), p0, count), b = at(low16(line[p1]), p1, count);
+        return (a * (256 - part) + b * part) * 256;
+    }
+    // tap_left and tap_right at one delay, from one read of its two frames.
+    void tap_both(u32 write, u32 delay, u32 count, i32& left, i32& right) const {
+        const u32 back = write - (delay >> 8), p0 = back & mask, p1 = (back - 1) & mask;
+        const i32 part = static_cast<i32>(delay & 255), rest = 256 - part;
+        const i32 w0 = line[p0], w1 = line[p1];
+        left = (at(high16(w0), p0, count) * rest + at(high16(w1), p1, count) * part) * 256;
+        right = (at(low16(w0), p0, count) * rest + at(low16(w1), p1, count) * part) * 256;
     }
 };
 // Cloud's ring, where a word `off` steps into its line was written that many steps
-// ago, and `count` steps have run, this one included.
-template <bool Safe> struct Ring {
+// ago, and `count` steps have run, this one included. Read as a line is (Reader): a word
+// no step of this Cloud has written yet reads 0, which is what a cleared ring held.
+template <int Mode> struct Ring {
     i32* ring;
     const Book& book;
     bool full;
     i32 get(u32 index, u32 off, u32 count) const {
-        if (!Safe) return ring[index & 32767];
+        if (Mode == Raw) return ring[index & 32767];
+        if (Mode == Fresh) return !full && off >= count ? 0 : ring[index & 32767];
         const u32 by = fallen(book, full, off, count);
         return by >= 32 ? 0 : ring[index & 32767] >> by;
     }
@@ -167,7 +192,7 @@ i32 most(i32 from, i32 step) { return step > 0 ? from + step * static_cast<i32>(
 i32 least(i32 from, i32 step) { return step > 0 ? from : from + step * static_cast<i32>(opxy::block_frames); }
 
 // A Schroeder all-pass in a ring of words, its line starting `first` on from the write point.
-template <bool Safe> i32 ring_pass(const Ring<Safe>& r, u32 first, u32 delay, i32 gain, i32 value, u32 count) {
+template <int Mode> i32 ring_pass(const Ring<Mode>& r, u32 first, u32 delay, i32 gain, i32 value, u32 count) {
     const u32 mask = 32767;
     const i32 d = r.get(first + delay, delay, count);
     const i32 fed = add(value, mul(gain, d));
@@ -180,6 +205,65 @@ struct Tank {
     u32 length[12];
     i32 decay, damp, wet_level, sway0, sway1;
 };
+
+#if defined(__bfin__)
+// Back's frames read raw, in hand-written assembly (back_raw.s): the same words as back_frames<Raw>.
+struct BackRaw {
+    i32* words;
+    i32* l;
+    i32* r;
+    u32 w, inc;
+    i32 run, amount, last0, last1;
+    u32 head[8];  // each head's phase and delay
+    i32 feedback, limit, floor;
+    u32 mask;
+};
+static_assert(sizeof(BackRaw) == 84, "back_raw.s's offsets");
+extern "C" void chroma_back_raw(BackRaw* a);
+// Dusk's and Tape's frames read raw (echo_raw.s): the same words as echo_frames<Raw>.
+struct EchoRaw {
+    i32* words;
+    i32* l;
+    i32* r;
+    u32 w;
+    i32 d[2], step[2], low[2], high[2];
+    i32 dark, low_cut, feedback, limit, floor;
+    u32 mask;
+    i32 grit, wet, scratch[2];
+};
+static_assert(sizeof(EchoRaw) == 88, "echo_raw.s's offsets");
+extern "C" void chroma_echo_raw(EchoRaw* a);
+// Slice's frames read raw (slice_raw.s), up to a frame where a head starts a new slice: slice_frames<Raw>'s words.
+struct SliceRaw {
+    i32* words;
+    i32* l;
+    i32* r;
+    Head* heads;
+    u32* write;
+    u32 inc;
+    i32 bend, top, feedback, limit, floor;
+    u32 mask;
+    i32 wet;
+    u32 count;
+    i32 scratch[2];
+};
+static_assert(sizeof(SliceRaw) == 64 && sizeof(Head) == 20, "slice_raw.s's offsets");
+extern "C" u32 chroma_slice_raw(SliceRaw* a);
+// Cloud's steps read raw (cloud_raw.s): the same words as cloud_steps<Raw>. off[] holds each ring access's place from
+// `at`, in the order cloud_raw.s makes them.
+struct CloudRaw {
+    i32* words;
+    i32* l;
+    i32* r;
+    u32 at;
+    u32 off[32];
+    i32 gain_in, damp, decay, k[4], wet, mix, read[4], floor;
+    u32 mask;
+    i32 pass[2], in[2], back[2], low[2], last[2], now[2], x[2];
+};
+static_assert(sizeof(CloudRaw) == 260, "cloud_raw.s's offsets");
+extern "C" void chroma_cloud_raw(CloudRaw* a);
+#endif
 
 struct Box {
     State& s;
@@ -277,11 +361,13 @@ struct Box {
         i32* channel[2] = {l, r};
         for (u32 ch = 0; ch < 2; ++ch) {
             i32* x = channel[ch];
-            const Gain& g = drive[ch];
+            const Gain g = drive[ch];
             i32 post = a.post[ch], in = a.dc_in[ch], held = a.dc_out[ch];
+            // The curve first, then the filters: two loops, each with the registers it needs.
+            i32 y[kN];
+            for (u32 i = 0; i < kN; ++i) y[i] = makeup.apply(shaped(table, g.apply(x[i])));
             for (u32 i = 0; i < kN; ++i) {
-                const i32 y = makeup.apply(shaped(table, g.apply(x[i])));
-                post = add(post, mul(loss, sub(y, post)));
+                post = add(post, mul(loss, sub(y[i], post)));
                 const i32 centred = add(sub(post, in), mul(held, 2134900000));  // about 20 Hz
                 in = post;
                 held = centred;
@@ -442,13 +528,17 @@ struct Box {
         const i32 step[2] = {(target[0] - m.ramp[1]) >> 6, (target[1] - m.ramp[2]) >> 6};
         const i32 mix = mul(amount, 1610612736);  // up to 0.75
         // Each block's frames run out of line, so their loop has the registers to itself.
-        if (careful(kMoveLine, m.ramp + 1, step, 2, m.write[kMoveLine] + 1, false)) twin_frames<true>(mix, step);
-        else twin_frames<false>(mix, step);
+        if (careful(kMoveLine, m.ramp + 1, step, 2, m.write[kMoveLine] + 1, false)) {
+            if (m.book[kMoveLine].falls) twin_frames<Safe>(mix, step);
+            else twin_frames<Fresh>(mix, step);
+        } else {
+            twin_frames<Raw>(mix, step);
+        }
         m.ramp[1] = target[0];
         m.ramp[2] = target[1];
     }
-    template <bool Safe> __attribute__((noinline)) void twin_frames(i32 mix, const i32* step) {
-        const Reader<Safe> line{this->line[kMoveLine], kMoveFrames - 1, m.book[kMoveLine], m.book[kMoveLine].written >= kMoveFrames};
+    template <int Mode> __attribute__((noinline)) void twin_frames(i32 mix, const i32* step) {
+        const Reader<Mode> line{this->line[kMoveLine], kMoveFrames - 1, m.book[kMoveLine], m.book[kMoveLine].written >= kMoveFrames};
         const u32 mask = kMoveFrames - 1;
         const i32 step0 = step[0], step1 = step[1];
         u32 w = m.write[kMoveLine];
@@ -480,13 +570,17 @@ struct Box {
         const i32 centre = 66000;  // Q8: about 5.8 ms
         const i32 target[2] = {centre + mul(s0, depth), centre + mul(s1, depth)};
         const i32 step[2] = {(target[0] - m.ramp[1]) >> 6, (target[1] - m.ramp[2]) >> 6};
-        if (careful(kMoveLine, m.ramp + 1, step, 2, m.write[kMoveLine] + 1, false)) vibe_frames<true>(step);
-        else vibe_frames<false>(step);
+        if (careful(kMoveLine, m.ramp + 1, step, 2, m.write[kMoveLine] + 1, false)) {
+            if (m.book[kMoveLine].falls) vibe_frames<Safe>(step);
+            else vibe_frames<Fresh>(step);
+        } else {
+            vibe_frames<Raw>(step);
+        }
         m.ramp[1] = target[0];
         m.ramp[2] = target[1];
     }
-    template <bool Safe> __attribute__((noinline)) void vibe_frames(const i32* step) {
-        const Reader<Safe> line{this->line[kMoveLine], kMoveFrames - 1, m.book[kMoveLine], m.book[kMoveLine].written >= kMoveFrames};
+    template <int Mode> __attribute__((noinline)) void vibe_frames(const i32* step) {
+        const Reader<Mode> line{this->line[kMoveLine], kMoveFrames - 1, m.book[kMoveLine], m.book[kMoveLine].written >= kMoveFrames};
         const u32 mask = kMoveFrames - 1;
         const i32 step0 = step[0], step1 = step[1];
         u32 w = m.write[kMoveLine];
@@ -591,11 +685,15 @@ struct Box {
         const i32 round = static_cast<i32>(1u << (coarse + 15));
         // A grain reads at most 2^19 + 2^14 (Q8) frames back, and a frame more.
         const u32 reach = (((0xffffffffu >> 13) + 16384) >> 8) + 1;
-        if (reach >= clean(m.book[kMoveLine], m.write[kMoveLine] + 1, kMoveFrames)) pitch_frames<true>(amount, inc0, inc1, keep, round);
-        else pitch_frames<false>(amount, inc0, inc1, keep, round);
+        if (reach >= clean(m.book[kMoveLine], m.write[kMoveLine] + 1, kMoveFrames)) {
+            if (m.book[kMoveLine].falls) pitch_frames<Safe>(amount, inc0, inc1, keep, round);
+            else pitch_frames<Fresh>(amount, inc0, inc1, keep, round);
+        } else {
+            pitch_frames<Raw>(amount, inc0, inc1, keep, round);
+        }
     }
-    template <bool Safe> __attribute__((noinline)) void pitch_frames(i32 mix, i32 inc0, i32 inc1, u32 keep, i32 round) {
-        const Reader<Safe> line{this->line[kMoveLine], kMoveFrames - 1, m.book[kMoveLine], m.book[kMoveLine].written >= kMoveFrames};
+    template <int Mode> __attribute__((noinline)) void pitch_frames(i32 mix, i32 inc0, i32 inc1, u32 keep, i32 round) {
+        const Reader<Mode> line{this->line[kMoveLine], kMoveFrames - 1, m.book[kMoveLine], m.book[kMoveLine].written >= kMoveFrames};
         const u32 mask = kMoveFrames - 1;
         u32 w = m.write[kMoveLine];
         u32 p0 = m.pitch_phase[0], p1 = m.pitch_phase[1];
@@ -642,13 +740,47 @@ struct Box {
         const i32 end0 = m.ramp[3] + ((d0_end - m.ramp[3]) >> 6), end1 = m.ramp[4] + ((d1_end - m.ramp[4]) >> 6);
         const i32 step[2] = {(end0 - m.ramp[3]) >> 6, (end1 - m.ramp[4]) >> 6};
         // It reads before it writes.
-        if (careful(kDiffuseLine, m.ramp + 3, step, 2, m.write[kDiffuseLine], true)) echo_frames<true>(wet, step, dark, low_cut, grit, feedback);
-        else echo_frames<false>(wet, step, dark, low_cut, grit, feedback);
+        if (careful(kDiffuseLine, m.ramp + 3, step, 2, m.write[kDiffuseLine], true)) {
+            if (m.book[kDiffuseLine].falls) echo_frames<Safe>(wet, step, dark, low_cut, grit, feedback);
+            else echo_frames<Fresh>(wet, step, dark, low_cut, grit, feedback);
+        } else {
+#if defined(__bfin__)
+            EchoRaw a;
+            a.words = line[kDiffuseLine];
+            a.l = l;
+            a.r = r;
+            a.w = m.write[kDiffuseLine];
+            a.d[0] = m.ramp[3];
+            a.d[1] = m.ramp[4];
+            a.step[0] = step[0];
+            a.step[1] = step[1];
+            a.low[0] = m.audio.echo_low[0];
+            a.low[1] = m.audio.echo_low[1];
+            a.high[0] = m.audio.echo_high[0];
+            a.high[1] = m.audio.echo_high[1];
+            a.dark = dark;
+            a.low_cut = low_cut;
+            a.feedback = feedback.q12 << 19;  // under_one
+            a.limit = 1431655765;
+            a.floor = kMinimum + 1;
+            a.mask = kDiffuseFrames - 1;
+            a.grit = grit;
+            a.wet = wet;
+            chroma_echo_raw(&a);
+            m.audio.echo_low[0] = a.low[0];
+            m.audio.echo_low[1] = a.low[1];
+            m.audio.echo_high[0] = a.high[0];
+            m.audio.echo_high[1] = a.high[1];
+            m.write[kDiffuseLine] = a.w;
+#else
+            echo_frames<Raw>(wet, step, dark, low_cut, grit, feedback);
+#endif
+        }
         m.ramp[3] = end0;
         m.ramp[4] = end1;
     }
-    template <bool Safe> __attribute__((noinline)) void echo_frames(i32 wet, const i32* step, i32 dark, i32 low_cut, i32 grit, const Gain& feedback) {
-        const Reader<Safe> line{this->line[kDiffuseLine], kDiffuseFrames - 1, m.book[kDiffuseLine], m.book[kDiffuseLine].written >= kDiffuseFrames};
+    template <int Mode> __attribute__((noinline)) void echo_frames(i32 wet, const i32* step, i32 dark, i32 low_cut, i32 grit, const Gain& feedback) {
+        const Reader<Mode> line{this->line[kDiffuseLine], kDiffuseFrames - 1, m.book[kDiffuseLine], m.book[kDiffuseLine].written >= kDiffuseFrames};
         const u32 mask = kDiffuseFrames - 1;
         Audio& a = m.audio;
         const i32 step0 = step[0], step1 = step[1];
@@ -665,7 +797,7 @@ struct Box {
             high1 = add(high1, mul(low_cut, sub(low1, high1)));
             const i32 out0 = sub(low0, high0), out1 = sub(low1, high1);
             // Each side's loop runs through the other, and through its limit.
-            const i32 in0 = add(l[i], feedback.apply(out1)), in1 = add(r[i], feedback.apply(out0));
+            const i32 in0 = add(l[i], feedback.under_one(out1)), in1 = add(r[i], feedback.under_one(out0));
             this->line[kDiffuseLine][w & mask] = pack(static_cast<i32>(static_cast<u32>(limit(in0)) & static_cast<u32>(grit)), static_cast<i32>(static_cast<u32>(limit(in1)) & static_cast<u32>(grit)));
             l[i] = add(l[i], mul(wet, sub(out0, l[i] >> 2)));
             r[i] = add(r[i], mul(wet, sub(out1, r[i] >> 2)));
@@ -707,13 +839,76 @@ struct Box {
             if (t.length[k] > reach) reach = t.length[k];
         if (t.length[4] + 70 > reach) reach = t.length[4] + 70;
         if (t.length[8] + 70 > reach) reach = t.length[8] + 70;
-        // The steps run so far, and this block's first one. What the ring holds
-        // was cleared while Cloud waited to start (run): only a fall needs its Book.
-        if (reach >= clean(m.book[kDiffuseLine], 1 - m.cloud_at, 0)) cloud_steps<true>(amount, t);
-        else cloud_steps<false>(amount, t);
+        // The steps run so far, and this block's first one. A read that reaches a word
+        // no step has written yet, or one from before a fall, goes through the Book.
+        const Book& book = m.book[kDiffuseLine];
+        if (reach >= clean(book, 1 - m.cloud_at, kCloudSteps)) {
+            if (book.falls) cloud_steps<Safe>(amount, t);
+            else cloud_steps<Fresh>(amount, t);
+        } else {
+#if defined(__bfin__)
+            cloud_raw(amount, t);
+#else
+            cloud_steps<Raw>(amount, t);
+#endif
+        }
     }
-    template <bool Safe> __attribute__((noinline)) void cloud_steps(i32 amount, const Tank& t) {
-        const Ring<Safe> ring{line[kDiffuseLine], m.book[kDiffuseLine], true};
+#if defined(__bfin__)
+    void cloud_raw(i32 amount, const Tank& t) {
+        static const u32 kFirst[12] = {0, 170, 300, 760, 1100, 1970, 7300, 9450, 13900, 15100, 20110, 23270};
+        const u32* L = t.length;
+        const u32 read0 = (L[4] << 8) + static_cast<u32>(t.sway0 + 9000), read1 = (L[8] << 8) + static_cast<u32>(t.sway1 + 9000);
+        const u32 whole0 = read0 >> 8, whole1 = read1 >> 8;
+        CloudRaw a;
+        const u32 off[32] = {kFirst[0], kFirst[0] + L[0], kFirst[2], kFirst[2] + L[2], kFirst[1], kFirst[1] + L[1], kFirst[3], kFirst[3] + L[3],
+                             kFirst[4] + whole0, kFirst[4] + whole0 + 1, kFirst[4], kFirst[5], kFirst[5] + L[5], kFirst[6], kFirst[6] + L[6],
+                             kFirst[7], kFirst[7] + L[7], kFirst[8] + whole1, kFirst[8] + whole1 + 1, kFirst[8], kFirst[9], kFirst[9] + L[9],
+                             kFirst[10], kFirst[10] + L[10], kFirst[11], kFirst[11] + L[11],
+                             kFirst[5] + (L[5] >> 1), kFirst[9] + (L[9] >> 2), kFirst[11] + (L[11] >> 1),
+                             kFirst[9] + (L[9] >> 1), kFirst[5] + (L[5] >> 2), kFirst[7] + (L[7] >> 1)};
+        for (u32 k = 0; k < 32; ++k) a.off[k] = off[k];
+        a.words = line[kDiffuseLine];
+        a.l = l;
+        a.r = r;
+        a.at = m.cloud_at;
+        a.gain_in = 751619277;
+        a.damp = t.damp;
+        a.decay = t.decay;
+        a.k[0] = 1610612736;
+        a.k[1] = 1342177280;
+        a.k[2] = 1503238553;
+        a.k[3] = 1073741824;
+        a.wet = t.wet_level;
+        a.mix = amount;
+        a.read[0] = static_cast<i32>(256 - (read0 & 255));
+        a.read[1] = static_cast<i32>(read0 & 255);
+        a.read[2] = static_cast<i32>(256 - (read1 & 255));
+        a.read[3] = static_cast<i32>(read1 & 255);
+        a.floor = kMinimum + 1;
+        a.mask = 32767;
+        Audio& au = m.audio;
+        for (u32 k = 0; k < 2; ++k) {
+            a.pass[k] = au.cloud_pass[k];
+            a.in[k] = au.cloud_in[k];
+            a.back[k] = au.cloud_back[k];
+            a.low[k] = au.cloud_damp[k];
+            a.last[k] = au.cloud_last[k];
+            a.now[k] = au.cloud_now[k];
+        }
+        chroma_cloud_raw(&a);
+        for (u32 k = 0; k < 2; ++k) {
+            au.cloud_pass[k] = a.pass[k];
+            au.cloud_in[k] = a.in[k];
+            au.cloud_back[k] = a.back[k];
+            au.cloud_damp[k] = a.low[k];
+            au.cloud_last[k] = a.last[k];
+            au.cloud_now[k] = a.now[k];
+        }
+        m.cloud_at = a.at;
+    }
+#endif
+    template <int Mode> __attribute__((noinline)) void cloud_steps(i32 amount, const Tank& t) {
+        const Ring<Mode> ring{line[kDiffuseLine], m.book[kDiffuseLine], m.book[kDiffuseLine].written >= kCloudSteps};
         i32* words = line[kDiffuseLine];
         const u32 mask = 32767;
         static const u32 kFirst[12] = {0, 170, 300, 760, 1100, 1970, 7300, 9450, 13900, 15100, 20110, 23270};
@@ -838,48 +1033,88 @@ struct Box {
             if (m.heads[h].delay > far) far = m.heads[h].delay;
         far += static_cast<i32>(kN) * (256 + (m.bend < 0 ? -(m.bend >> 8) : m.bend >> 8));
         if (far > static_cast<i32>((kDiffuseFrames - 4) << 8)) far = static_cast<i32>((kDiffuseFrames - 4) << 8);
-        if ((static_cast<u32>(far) >> 8) + 1 >= clean(m.book[kDiffuseLine], m.write[kDiffuseLine], kDiffuseFrames)) slice_frames<true>(wet, frames, inc, drift, feedback);
-        else slice_frames<false>(wet, frames, inc, drift, feedback);
-    }
-    template <bool Safe> __attribute__((noinline)) void slice_frames(i32 wet, u32 frames, u32 inc, i32 drift, const Gain& feedback) {
-        const Reader<Safe> line{this->line[kDiffuseLine], kDiffuseFrames - 1, m.book[kDiffuseLine], m.book[kDiffuseLine].written >= kDiffuseFrames};
-        const u32 mask = kDiffuseFrames - 1;
-        u32 w = m.write[kDiffuseLine];
-        for (u32 i = 0; i < kN; ++i, ++w) {
-            i32 out0 = 0, out1 = 0;
-            for (u32 h = 0; h < 2; ++h) {
-                Head& head = m.heads[h];
-                const u32 before = head.phase;
-                head.phase += inc;
-                if (head.phase < before) {
-                    // A new slice: from about one slice back; Drift may double or halve it, and pans it anew.
-                    const u32 pick = random();
-                    u32 speed = 256;
-                    if ((pick & 0xffff) < static_cast<u32>(drift) >> 16) speed = pick & 0x10000 ? 512 : 128;
-                    const i32 d = static_cast<i32>(frames * (1 + (speed >> 9))) + 64;
-                    head.delay = d << 8;
-                    head.delta = 256 - static_cast<i32>(speed);
-                    // Its pan: each head keeps to its own side, by a random margin.
-                    const i32 side = static_cast<i32>((pick >> 3) & 0x0fffffff);  // 0..0.125
-                    head.left = h ? side : kHalf + kQuarter - side;
-                    head.right = h ? kHalf + kQuarter - side : side;
+        if ((static_cast<u32>(far) >> 8) + 1 >= clean(m.book[kDiffuseLine], m.write[kDiffuseLine], kDiffuseFrames)) {
+            if (m.book[kDiffuseLine].falls) slice_frames<Safe>(wet, frames, inc, drift, feedback);
+            else slice_frames<Fresh>(wet, frames, inc, drift, feedback);
+        } else {
+#if defined(__bfin__)
+            SliceRaw a;
+            a.words = line[kDiffuseLine];
+            a.heads = m.heads;
+            a.write = &m.write[kDiffuseLine];
+            a.inc = inc;
+            a.bend = m.bend >> 8;
+            a.top = static_cast<i32>((kDiffuseFrames - 4) << 8);
+            a.feedback = feedback.q12 << 19;  // under_one
+            a.limit = 1431655765;
+            a.floor = kMinimum + 1;
+            a.mask = kDiffuseFrames - 1;
+            a.wet = wet;
+            for (u32 i = 0; i < kN;) {
+                a.l = l + i;
+                a.r = r + i;
+                a.count = kN - i;
+                i += chroma_slice_raw(&a);
+                if (i < kN) {  // a head starts a new slice in this frame
+                    slice_frames<Raw>(wet, frames, inc, drift, feedback, i, i + 1);
+                    ++i;
                 }
-                head.delay += head.delta + (m.bend >> 8);
-                if (head.delay < 16384) head.delay = 16384;
-                if (head.delay > static_cast<i32>((kDiffuseFrames - 4) << 8)) head.delay = static_cast<i32>((kDiffuseFrames - 4) << 8);
-                const u32 d = static_cast<u32>(head.delay);
-                const i32 gain = window(head.phase);
-                const i32 voice = mul(add(line.tap_left(w, d, w) >> 1, line.tap_right(w, d, w) >> 1), gain);
-                out0 = add(out0, mul(voice, head.left));
-                out1 = add(out1, mul(voice, head.right));
             }
+#else
+            slice_frames<Raw>(wet, frames, inc, drift, feedback);
+#endif
+        }
+    }
+    // A new slice for a head: from about one slice back; Drift may double or halve it, and pans it anew.
+    void new_slice(Head& head, u32 h, u32 frames, i32 drift) {
+        const u32 pick = random();
+        u32 speed = 256;
+        if ((pick & 0xffff) < static_cast<u32>(drift) >> 16) speed = pick & 0x10000 ? 512 : 128;
+        const i32 d = static_cast<i32>(frames * (1 + (speed >> 9))) + 64;
+        head.delay = d << 8;
+        head.delta = 256 - static_cast<i32>(speed);
+        // Its pan: each head keeps to its own side, by a random margin.
+        const i32 side = static_cast<i32>((pick >> 3) & 0x0fffffff);  // 0..0.125
+        head.left = h ? side : kHalf + kQuarter - side;
+        head.right = h ? kHalf + kQuarter - side : side;
+    }
+    // Each block's frames run with the two heads in locals; a head reads both sides of its frames at once.
+    template <int Mode> __attribute__((noinline)) void slice_frames(i32 wet, u32 frames, u32 inc, i32 drift, const Gain& feedback, u32 first = 0, u32 last = kN) {
+        const Reader<Mode> line{this->line[kDiffuseLine], kDiffuseFrames - 1, m.book[kDiffuseLine], m.book[kDiffuseLine].written >= kDiffuseFrames};
+        i32* const words = this->line[kDiffuseLine];
+        const u32 mask = kDiffuseFrames - 1;
+        const i32 bend = m.bend >> 8, top = static_cast<i32>((kDiffuseFrames - 4) << 8);
+        Head h0 = m.heads[0], h1 = m.heads[1];
+        u32 w = m.write[kDiffuseLine];
+        for (u32 i = first; i < last; ++i, ++w) {
+            u32 before = h0.phase;
+            h0.phase += inc;
+            if (__builtin_expect(h0.phase < before, 0)) new_slice(h0, 0, frames, drift);
+            h0.delay += h0.delta + bend;
+            if (h0.delay < 16384) h0.delay = 16384;
+            if (h0.delay > top) h0.delay = top;
+            before = h1.phase;
+            h1.phase += inc;
+            if (__builtin_expect(h1.phase < before, 0)) new_slice(h1, 1, frames, drift);
+            h1.delay += h1.delta + bend;
+            if (h1.delay < 16384) h1.delay = 16384;
+            if (h1.delay > top) h1.delay = top;
+            i32 a, b;
+            line.tap_both(w, static_cast<u32>(h0.delay), w, a, b);
+            const i32 v0 = mul(add(a >> 1, b >> 1), window(h0.phase));
+            line.tap_both(w, static_cast<u32>(h1.delay), w, a, b);
+            const i32 v1 = mul(add(a >> 1, b >> 1), window(h1.phase));
+            i32 out0 = add(mul(v0, h0.left), mul(v1, h1.left));
+            i32 out1 = add(mul(v0, h0.right), mul(v1, h1.right));
             out0 = add(out0, out0);
             out1 = add(out1, out1);
-            const i32 in0 = add(l[i], feedback.apply(out1)), in1 = add(r[i], feedback.apply(out0));
-            this->line[kDiffuseLine][w & mask] = pack(limit(add(in0, in0)) >> 1, limit(add(in1, in1)) >> 1);
+            const i32 in0 = add(l[i], feedback.under_one(out1)), in1 = add(r[i], feedback.under_one(out0));
+            words[w & mask] = pack(limit(add(in0, in0)) >> 1, limit(add(in1, in1)) >> 1);
             l[i] = add(l[i], mul(wet, sub(out0, l[i] >> 2)));
             r[i] = add(r[i], mul(wet, sub(out1, r[i] >> 2)));
         }
+        m.heads[0] = h0;
+        m.heads[1] = h1;
         m.write[kDiffuseLine] = w;
     }
 
@@ -900,34 +1135,88 @@ struct Box {
         for (u32 h = 0; h < 4; ++h)
             if (m.heads[h].delay > far) far = m.heads[h].delay;
         if (run > 0) far += static_cast<i32>(kN) * run;
-        if ((static_cast<u32>(far) >> 8) + 1 >= clean(m.book[kDiffuseLine], m.write[kDiffuseLine] + 1, kDiffuseFrames)) back_frames<true>(amount, inc, run);
-        else back_frames<false>(amount, inc, run);
+        if ((static_cast<u32>(far) >> 8) + 1 >= clean(m.book[kDiffuseLine], m.write[kDiffuseLine] + 1, kDiffuseFrames)) {
+            if (m.book[kDiffuseLine].falls) back_frames<Safe>(amount, inc, run);
+            else back_frames<Fresh>(amount, inc, run);
+        } else {
+#if defined(__bfin__)
+            back_raw(amount, inc, run);
+#else
+            back_frames<Raw>(amount, inc, run);
+#endif
+        }
     }
-    template <bool Safe> __attribute__((noinline)) void back_frames(i32 amount, u32 inc, i32 run) {
-        const Reader<Safe> line{this->line[kDiffuseLine], kDiffuseFrames - 1, m.book[kDiffuseLine], m.book[kDiffuseLine].written >= kDiffuseFrames};
+#if defined(__bfin__)
+    void back_raw(i32 amount, u32 inc, i32 run) {
+        BackRaw a;
+        a.words = line[kDiffuseLine];
+        a.l = l;
+        a.r = r;
+        a.w = m.write[kDiffuseLine];
+        a.inc = inc;
+        a.run = run;
+        a.amount = amount;
+        a.last0 = m.audio.echo_out[0];
+        a.last1 = m.audio.echo_out[1];
+        for (u32 h = 0; h < 4; ++h) {
+            a.head[2 * h] = m.heads[h].phase;
+            a.head[2 * h + 1] = static_cast<u32>(m.heads[h].delay);
+        }
+        a.feedback = 1229 << 19;  // Gain(1229).under_one
+        a.limit = 1431655765;     // limit's two thirds
+        a.floor = kMinimum + 1;   // sub's foot
+        a.mask = kDiffuseFrames - 1;
+        chroma_back_raw(&a);
+        for (u32 h = 0; h < 4; ++h) {
+            m.heads[h].phase = a.head[2 * h];
+            m.heads[h].delay = static_cast<i32>(a.head[2 * h + 1]);
+        }
+        m.audio.echo_out[0] = a.last0;
+        m.audio.echo_out[1] = a.last1;
+        m.write[kDiffuseLine] = a.w;
+    }
+#endif
+    // The four heads in locals; left's heads are 0 and 2, right's 1 and 3.
+    template <int Mode> __attribute__((noinline)) void back_frames(i32 amount, u32 inc, i32 run) {
+        const Reader<Mode> line{this->line[kDiffuseLine], kDiffuseFrames - 1, m.book[kDiffuseLine], m.book[kDiffuseLine].written >= kDiffuseFrames};
+        i32* const words = this->line[kDiffuseLine];
         const u32 mask = kDiffuseFrames - 1;
         Gain feedback;
         feedback.set(1229);  // 0.3
         u32 w = m.write[kDiffuseLine];
         i32 last0 = m.audio.echo_out[0], last1 = m.audio.echo_out[1];
+        u32 p0 = m.heads[0].phase, p1 = m.heads[1].phase, p2 = m.heads[2].phase, p3 = m.heads[3].phase;
+        i32 d0 = m.heads[0].delay, d1 = m.heads[1].delay, d2 = m.heads[2].delay, d3 = m.heads[3].delay;
         for (u32 i = 0; i < kN; ++i, ++w) {
-            this->line[kDiffuseLine][w & mask] = pack(limit(add(l[i], feedback.apply(last1))), limit(add(r[i], feedback.apply(last0))));
-            i32 sums[2] = {0, 0};
-            for (u32 h = 0; h < 4; ++h) {
-                // A head's delay runs up from nearly none across its window.
-                Head& head = m.heads[h];
-                const u32 before = head.phase;
-                head.phase += inc;
-                head.delay = head.phase < before ? 512 : head.delay + run;
-                const u32 d = static_cast<u32>(head.delay);
-                const i32 voice = h & 1 ? line.tap_right(w, d, w + 1) : line.tap_left(w, d, w + 1);
-                sums[h & 1] = add(sums[h & 1], mul(voice, window(head.phase)));
-            }
-            last0 = add(sums[0], sums[0] >> 2);
-            last1 = add(sums[1], sums[1] >> 2);
+            words[w & mask] = pack(limit(add(l[i], feedback.under_one(last1))), limit(add(r[i], feedback.under_one(last0))));
+            // A head's delay runs up from nearly none across its window.
+            u32 before = p0;
+            p0 += inc;
+            d0 = p0 < before ? 512 : d0 + run;
+            before = p1;
+            p1 += inc;
+            d1 = p1 < before ? 512 : d1 + run;
+            before = p2;
+            p2 += inc;
+            d2 = p2 < before ? 512 : d2 + run;
+            before = p3;
+            p3 += inc;
+            d3 = p3 < before ? 512 : d3 + run;
+            const i32 sum0 = add(mul(line.tap_left(w, static_cast<u32>(d0), w + 1), window(p0)), mul(line.tap_left(w, static_cast<u32>(d2), w + 1), window(p2)));
+            const i32 sum1 = add(mul(line.tap_right(w, static_cast<u32>(d1), w + 1), window(p1)), mul(line.tap_right(w, static_cast<u32>(d3), w + 1), window(p3)));
+            last0 = add(sum0, sum0 >> 2);
+            last1 = add(sum1, sum1 >> 2);
             l[i] = add(l[i], mul(amount, sub(last0, l[i])));
             r[i] = add(r[i], mul(amount, sub(last1, r[i])));
         }
+        m.heads[0].phase = p0;
+        m.heads[1].phase = p1;
+        m.heads[2].phase = p2;
+        m.heads[3].phase = p3;
+        m.heads[0].delay = d0;
+        m.heads[1].delay = d1;
+        m.heads[2].delay = d2;
+        m.heads[3].delay = d3;
         m.audio.echo_out[0] = last0;
         m.audio.echo_out[1] = last1;
         m.write[kDiffuseLine] = w;
@@ -1022,13 +1311,17 @@ struct Box {
         // Now and then, near the top of the control, the tape drops out on one side.
         const u32 chance = amount > 1717986918 ? (static_cast<u32>(amount) - 1717986918u) >> 20 : 0;
         if ((random() & 0xffff) < chance) m.drop[random() & 1] = 400 + (random() & 1023);
-        if (careful(kTextureLine, m.ramp + 8, step, 2, m.write[kTextureLine] + 1, false)) cass_frames<true>(step, drive, loss, hiss);
-        else cass_frames<false>(step, drive, loss, hiss);
+        if (careful(kTextureLine, m.ramp + 8, step, 2, m.write[kTextureLine] + 1, false)) {
+            if (m.book[kTextureLine].falls) cass_frames<Safe>(step, drive, loss, hiss);
+            else cass_frames<Fresh>(step, drive, loss, hiss);
+        } else {
+            cass_frames<Raw>(step, drive, loss, hiss);
+        }
         m.ramp[8] = target0;
         m.ramp[9] = target1;
     }
-    template <bool Safe> __attribute__((noinline)) void cass_frames(const i32* step, const Gain& drive, i32 loss, i32 hiss) {
-        const Reader<Safe> line{this->line[kTextureLine], kTextureFrames - 1, m.book[kTextureLine], m.book[kTextureLine].written >= kTextureFrames};
+    template <int Mode> __attribute__((noinline)) void cass_frames(const i32* step, const Gain& drive, i32 loss, i32 hiss) {
+        const Reader<Mode> line{this->line[kTextureLine], kTextureFrames - 1, m.book[kTextureLine], m.book[kTextureLine].written >= kTextureFrames};
         const u32 mask = kTextureFrames - 1;
         const i32 bump = 30379526;  // 100 Hz
         const i32 step0 = step[0], step1 = step[1];
@@ -1082,11 +1375,15 @@ struct Box {
             step[ch] = (delay - m.ramp[8 + ch]) >> 6;
             step[2 + ch] = (gain >> 6) - (m.ramp[6 + ch] >> 6);
         }
-        if (careful(kTextureLine, m.ramp + 8, step, 2, m.write[kTextureLine] + 1, false)) worn_frames<true>(step);
-        else worn_frames<false>(step);
+        if (careful(kTextureLine, m.ramp + 8, step, 2, m.write[kTextureLine] + 1, false)) {
+            if (m.book[kTextureLine].falls) worn_frames<Safe>(step);
+            else worn_frames<Fresh>(step);
+        } else {
+            worn_frames<Raw>(step);
+        }
     }
-    template <bool Safe> __attribute__((noinline)) void worn_frames(const i32* step) {
-        const Reader<Safe> line{this->line[kTextureLine], kTextureFrames - 1, m.book[kTextureLine], m.book[kTextureLine].written >= kTextureFrames};
+    template <int Mode> __attribute__((noinline)) void worn_frames(const i32* step) {
+        const Reader<Mode> line{this->line[kTextureLine], kTextureFrames - 1, m.book[kTextureLine], m.book[kTextureLine].written >= kTextureFrames};
         const u32 mask = kTextureFrames - 1;
         u32 w = m.write[kTextureLine];
         const i32 step0 = step[0], step1 = step[1], step2 = step[2], step3 = step[3];
@@ -1186,13 +1483,8 @@ struct Box {
         // when it cleared them: nothing is cleared now, but each effect starts when it did.
         if (module.cleared < frames && module.playing && !clearing) {
             clearing = true;
-            if (which == kDiffusion && module.playing == kCloud) {
-                // All but Cloud read only what they've written (their Book says
-                // what that is). Cloud's lines reach all through its ring from the
-                // first step, so it clears the part they use, an eighth a block.
-                i32* words = line[kDiffuseLine] + module.cleared / kClearChunk * (kCloudWords / 8);
-                for (u32 i = 0; i < kCloudWords / 8; ++i) words[i] = 0;
-            }
+            // Every effect reads only what it has written (its Book says what that is), Cloud too:
+            // nothing is cleared, which on the OP-1 Field cost a block 13 KiB of stores to memory out of the cache.
             module.cleared = module.cleared + kClearChunk < frames ? module.cleared + kClearChunk : frames;
             return;
         }

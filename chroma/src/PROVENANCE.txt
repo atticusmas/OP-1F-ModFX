@@ -1,5 +1,14 @@
 The files in this folder are chroma as released in OP-XY ModFX v1.9.3 (https://github.com/mmockett/OP-XY-ModFX),
-folder chroma/, at tag v1.9.3 (commit e384b61), copied unchanged. Do not edit them: copy a new release over them and record it here.
+folder chroma/, at tag v1.9.3 (commit e384b61), copied unchanged, but for fx.cpp (below). Do not edit them: copy a new
+release over them and record it here.
+
+fx.cpp differs from v1.9.3 for speed only: its output is the same, sample for sample (tests/cost/ holds it so, on the
+Blackfin and with the portable arithmetic). The changes: sub as one saturating subtract held at -1 + 2^-31; the loops'
+feedback gains under one as one multiply; a line's taps in 16-bit samples; reads through a line's Book in three ways
+(raw, fresh with no fall, through the falls), the falls counted from the newest; Cloud's ring read by its Book instead
+of cleared while it waits; Back's, Dusk's and Tape's, Slice's and Cloud's raw frames in hand-written assembly
+(back_raw.s, echo_raw.s, slice_raw.s, cloud_raw.s, new here). The Blackfin builds take the assembly; other builds the C beside it. These would
+serve the OP-XY too, and could go into ModFX itself.
 
     LICENSE                blob 4880be3fe939b20920ce09b358b17f03289d63e0
     README.md              blob 8347b6d52fa02ae4a355fc4a10a44d35c2ed464d

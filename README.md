@@ -6,7 +6,8 @@
 
 Lint and Chroma, two of the send effects from ModFX that Max Mockett made for the OP-XY, as effects for the teenage
 engineering OP-1 Field, built with [Open Field](https://github.com/LaP0573/open-field). Each runs its OP-XY code
-from ModFX v1.9.3 unchanged, so it sounds as it does on the OP-XY, and each shows its OP-XY screen in colour.
+from ModFX v1.9.3 (Chroma's made faster, its output the same sample for sample), so it sounds as it does on the
+OP-XY, and each shows its OP-XY screen in colour.
 
 - **Lint:** a 1970s effects box after Finegear's Dust Collector, with two tape saturations, an optical phaser, a
   gritty echo and a three-spring tank, which run in any of six orders.
