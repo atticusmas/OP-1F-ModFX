@@ -85,5 +85,6 @@ effect's own machine code in a pack with an OP-XY build of the same effect.
 
 ## Licence
 
-MIT. Lint and Chroma's own code in `lint/src` and `chroma/src` is ModFX v1.9.3's, unchanged, under its MIT licence,
-and `common/opxy` is from open-xy under its MIT licence.
+MIT. Lint and Chroma's own code in `lint/src` and `chroma/src` is ModFX v1.9.3's under its MIT licence: Lint's
+unchanged; Chroma's with `fx.cpp` and `core.h` made faster and its `*_raw.s` loops added, the output the same sample for
+sample (`chroma/src/PROVENANCE.txt`). `common/opxy` is from open-xy under its MIT licence.
