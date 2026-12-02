@@ -14,6 +14,7 @@
     "@chroma/src/cloud_raw.s",
     "@chroma/src/echo_raw.s",
     "@chroma/src/howl_raw.s",
+    "@chroma/src/out_raw.s",
     "@chroma/src/pitch_raw.s",
     "@chroma/src/slice_raw.s",
     "@chroma/src/stage_raw.s",

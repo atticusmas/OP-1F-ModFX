@@ -279,6 +279,14 @@ struct SwirlRaw {
 };
 static_assert(sizeof(SwirlRaw) == 40, "swirl_raw.s's offsets");
 extern "C" void chroma_swirl_raw(SwirlRaw* a);
+// process's output loop, a channel (out_raw.s): the same words.
+struct OutRaw {
+    i32* x;
+    u32 lift;
+    i32 two_thirds, top, bottom;
+};
+static_assert(sizeof(OutRaw) == 20, "out_raw.s's offsets");
+extern "C" void chroma_out_raw(OutRaw* a);
 #endif
 
 // Whether line k (line 1 Cloud's ring when Cloud plays) is settled: no fall held, and full. Then every frame a read can
@@ -1941,11 +1949,17 @@ void process(State& state, opxy::Buffer buffer, const opxy::Transport& transport
     }
 
     // Out through a soft limit, and held within half scale.
+#if defined(__bfin__)
+    OutRaw out_left = {left, lift, 1431655765, kHalf, -kHalf}, out_right = {right, lift, 1431655765, kHalf, -kHalf};
+    chroma_out_raw(&out_left);
+    chroma_out_raw(&out_right);
+#else
     for (unsigned i = 0; i < kN; ++i) {
         const i32 a = limit(left[i]), b = limit(right[i]);
         left[i] = (a > kHalf ? kHalf : a < -kHalf ? -kHalf : a) >> lift;
         right[i] = (b > kHalf ? kHalf : b < -kHalf ? -kHalf : b) >> lift;
     }
+#endif
     // The first block after an engine reset fades out what it cut.
     if (state.last[0] | state.last[1]) {
         if (fresh)

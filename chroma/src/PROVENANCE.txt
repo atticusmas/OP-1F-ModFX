@@ -7,9 +7,9 @@ on the Blackfin and with the portable arithmetic). The changes: sub as one satur
 loops' feedback gains under one as one multiply; a line's taps in 16-bit samples; every read of a line raw: before a
 block reads a line, the blocks of 64 frames its reads can reach (Cloud: 32 steps a line) are brought to the line's
 level now, shifted down by the falls since they were written or zeroed if never written, which is what a read through
-the Book takes (Memory keeps each block's level: core.h); Cloud's ring the same instead of cleared while it waits; Back's, Dusk's and Tape's, Slice's and Cloud's raw frames, the driven stage, Cass, Pitch, Howl
-and Swirl in hand-written assembly (back_raw.s, echo_raw.s, slice_raw.s, cloud_raw.s, stage_raw.s, cass_raw.s,
-pitch_raw.s, howl_raw.s, swirl_raw.s, new here). The Blackfin builds take the assembly; other builds the C beside it. These would
+the Book takes (Memory keeps each block's level: core.h); Cloud's ring the same instead of cleared while it waits; Back's, Dusk's and Tape's, Slice's and Cloud's raw frames, the driven stage, Cass, Pitch, Howl,
+Swirl and the way out in hand-written assembly (back_raw.s, echo_raw.s, slice_raw.s, cloud_raw.s, stage_raw.s,
+cass_raw.s, pitch_raw.s, howl_raw.s, swirl_raw.s, out_raw.s, new here). The Blackfin builds take the assembly; other builds the C beside it. These would
 serve the OP-XY too, and could go into ModFX itself.
 
     LICENSE                blob 4880be3fe939b20920ce09b358b17f03289d63e0
