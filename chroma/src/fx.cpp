@@ -281,6 +281,17 @@ static_assert(sizeof(SwirlRaw) == 40, "swirl_raw.s's offsets");
 extern "C" void chroma_swirl_raw(SwirlRaw* a);
 #endif
 
+// Whether line k (line 1 Cloud's ring when Cloud plays) is settled: no fall held, and full. Then every frame a read can
+// reach was written at the line's level now, and every block's note already says so: a line becomes settled only a
+// whole line's length of blocks, each noted, after its start or its last fall. So a settled line's blocks need no note.
+bool settled(const Memory& m, u32 k) {
+    const bool cloud = k == kDiffuseLine && m.module[kDiffusion].playing == kCloud;
+    return !m.book[k].falls && m.book[k].written >= (cloud ? kCloudSteps : kLineFrames[k]);
+}
+void fill_with(opxy::u32* level, u32 words, u32 value) {
+    for (u32 i = 0; i < words; ++i) level[i] = value * 0x01010101u;
+}
+
 struct Box {
     State& s;
     Memory& m;
@@ -319,7 +330,8 @@ struct Box {
     opxy::u8* levels(u32 k) {
         return reinterpret_cast<opxy::u8*>(k == kMoveLine ? m.move_level : k == kDiffuseLine ? m.diffuse_level : m.texture_level);
     }
-    opxy::u8* cloud_levels(u32 j) { return reinterpret_cast<opxy::u8*>(m.cloud_level) + j * kCloudBlocks; }
+    // Cloud's block s, line j: its level at cloud_levels()[(s & (kCloudBlocks - 1)) * 16 + j].
+    opxy::u8* cloud_levels() { return reinterpret_cast<opxy::u8*>(m.cloud_level); }
     // How many frames (Cloud: steps) back from line k's count every frame stands at the level now: those written
     // since the last fall the Book holds; with none, all of them once the line is full (`whole`), else those written.
     u32 clean(u32 k, u32 whole) const {
@@ -390,10 +402,10 @@ struct Box {
         if (near <= fine) near = fine + 1;
         if (near > far) return;
         const u32 top = count >> 5, last = top - ((near + 31) >> 5);
-        opxy::u8* level = cloud_levels(j);
+        opxy::u8* level = cloud_levels() + j;
         i32* const words = line[kDiffuseLine];
         for (u32 s = top - ((far + 31) >> 5);; ++s) {
-            opxy::u8& at = level[s & (kCloudBlocks - 1)];
+            opxy::u8& at = level[(s & (kCloudBlocks - 1)) * 16];
             if (at != now) {
                 // Step 32s + i's word is at kCloudFirst[j] - 32s - i - 1; steps before count - gap are the next line's.
                 const u32 base = kCloudFirst[j] - (s << 5) - 1;
@@ -413,13 +425,14 @@ struct Box {
             if (s == last) break;
         }
     }
-    // Notes the level of the block line k has just written, from `before`.
+    // Notes the level of the block line k has just written, from `before`; a settled line's need no note.
     void stamp(u32 k, u32 before) {
-        if (line_count(k) == before) return;
+        if (line_count(k) == before || settled(m, k)) return;
         const opxy::u8 now = static_cast<opxy::u8>(m.level[k]);
-        if (ringed(k))
-            for (u32 j = 0; j < 12; ++j) cloud_levels(j)[(before >> 5) & (kCloudBlocks - 1)] = now;
-        else
+        if (ringed(k)) {
+            opxy::u8* level = cloud_levels() + ((before >> 5) & (kCloudBlocks - 1)) * 16;
+            for (u32 j = 0; j < 12; ++j) level[j] = now;
+        } else
             levels(k)[(before >> 6) & (kLineFrames[k] / 64 - 1)] = now;
     }
     // Whether a phase from `phase` by `inc` a frame wraps in a block.
@@ -1767,9 +1780,7 @@ struct Box {
         book.falls -= gone;
     }
 
-    static void fill(opxy::u32* level, u32 words) {
-        for (u32 i = 0; i < words; ++i) level[i] = kNever * 0x01010101u;
-    }
+    static void fill(opxy::u32* level, u32 words) { fill_with(level, words, kNever); }
 
     // A new effect starts from nothing but its own defaults.
     void clear_state(u32 which) {
@@ -1795,7 +1806,7 @@ struct Box {
             // Nothing written yet: every block never written, the level where it starts.
             m.level[which - 1] = 0;
             fill(which == kMovement ? m.move_level : which == kDiffusion ? m.diffuse_level : m.texture_level, kLineFrames[which - 1] / 256);
-            if (which == kDiffusion) fill(m.cloud_level, 12 * kCloudBlocks / 4);
+            if (which == kDiffusion) fill(m.cloud_level, 16 * kCloudBlocks / 4);
         }
         // The values each effect starts its ramps and heads from.
         if (which == kCharacter) {
@@ -1853,13 +1864,13 @@ __attribute__((noinline)) void lower(Memory& m, u32 by) {
         if (!lined(k, module.playing) || !book.written) continue;  // nothing written yet: nothing to lower
         const u32 count = k == kDiffusion && module.playing == kCloud ? 0u - m.cloud_at : m.write[k - 1];
         u32& level = m.level[k - 1];
+        const bool cloud_now = k == kDiffusion && module.playing == kCloud;
         if (book.falls == kFalls) {
             // Never: the level falls at most kFalls times. Were it to, the newest fall would take this one too, so
             // the blocks written since that fall would stay as they are: they stand at the new level.
             book.by[kFalls - 1] = static_cast<opxy::u8>(book.by[kFalls - 1] + by);
-            const bool cloud = k == kDiffusion && module.playing == kCloud;
-            opxy::u8* blocks = reinterpret_cast<opxy::u8*>(cloud ? m.cloud_level : k == kMovement ? m.move_level : k == kDiffusion ? m.diffuse_level : m.texture_level);
-            const u32 n = cloud ? 12 * kCloudBlocks : kLineFrames[k - 1] / 64;
+            opxy::u8* blocks = reinterpret_cast<opxy::u8*>(cloud_now ? m.cloud_level : k == kMovement ? m.move_level : k == kDiffusion ? m.diffuse_level : m.texture_level);
+            const u32 n = cloud_now ? 16 * kCloudBlocks : kLineFrames[k - 1] / 64;
             for (u32 i = 0; i < n; ++i)
                 if (blocks[i] == level) blocks[i] = static_cast<opxy::u8>(level + by);
             level += by;

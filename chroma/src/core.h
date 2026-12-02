@@ -76,9 +76,10 @@ struct Memory {
     Book book[3];                    // each line's
     opxy::u32 level[3];              // the bits each line has fallen since its effect started
     // Each block's level, a byte a block (kept in words, to be filled a word at a time): the move line's, the
-    // diffusion line's and the texture line's, then Cloud's twelve lines' (kCloudBlocks each).
+    // diffusion line's and the texture line's, then Cloud's, sixteen bytes a block (its twelve lines', in one cache line).
+    // A line's blocks are noted only while it is not settled (Box::settled): a settled line's are all at its level.
     opxy::u32 move_level[kMoveBlocks / 4], diffuse_level[kDiffuseBlocks / 4], texture_level[kTextureBlocks / 4];
-    opxy::u32 cloud_level[12 * kCloudBlocks / 4];
+    opxy::u32 cloud_level[16 * kCloudBlocks / 4];
 };
 
 struct State {
