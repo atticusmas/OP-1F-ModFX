@@ -21,7 +21,9 @@ struct Page {
     typedef typename FX::Frame Frame;
     typedef field_screen::DrawHost<typename FX::Spec, Frame> Host;
 
-    static volatile u32 shown_where, shown_how, view_row, turned_control, turn_count;
+    static volatile u32 shown_where, shown_how, view_row, turned_control, turn_count, row_flips;
+    static u32 seen_flips;
+    static i32 row_age;          // ms since the page last turned between its rows (Q10 s, as turned_age)
     static volatile int detent_rest[4];
     static volatile u32 turned[PLACES], preset_index[PLACES], preset_pending[PLACES];
     static u32 kept_turns[PLACES], loaded;
@@ -41,6 +43,7 @@ struct Page {
         if (e->bytes < 36u || !e->mine) return 0;
         if (e->what == static_cast<u32>(OP1F_DOWN) && e->key >= static_cast<u32>(KEY_CLICK) && e->key < static_cast<u32>(KEY_CLICK) + 4u) {
             view_row = !view_row;                           // a click of any knob: the other rows
+            row_flips = row_flips + 1u;
             return 1;
         }
         if (e->what != static_cast<u32>(OP1F_TURN) || e->key > 3u) return 0;
@@ -259,6 +262,43 @@ struct Page {
             *value = 0;
         }
     }
+    // The shift row's legend (a click of a knob), drawn so that it reads as another row at once: each knob's cell a
+    // panel in its colour, the module's name small over the effect it runs now, large, and a dot for each of its
+    // choices, the chosen one lit; with shift held the same panels for the send level and the preset. The first two
+    // cells say what shift does there. For a moment after the click the panels are brighter.
+    static void row_legend(void* canvas, u32 base, u32 i, int turned_now, i32 age, bool fresh) {
+        const unsigned dim = OP1F_COLOUR(0x8a, 0x90, 0x96), dot = OP1F_COLOUR(0x37, 0x3d, 0x42);
+        for (u32 k = 0; k < 4; ++k) {
+            const u32 c = base + k;
+            const char* name;
+            u32 value;
+            char caption[16];
+            legend_cell(c, i, &name, &value, caption);
+            if (!name[0]) continue;
+            const int x = 8 + 120 * static_cast<int>(k);
+            const u32 ink_rgb = field_screen::KNOB_INK[k];
+            const unsigned colour = ink(ink_rgb);
+            op1f_paint_box(canvas, x - 4, 2, 112, 37, ink(field_screen::mix(field_screen::BAND_COLOUR, ink_rgb, fresh ? 150 : 56)));
+            op1f_paint_box(canvas, x - 4, 2, 112, 2, colour);
+            char title[16];
+            u32 n = 0;
+            if (c == 12u) { const char* t = "SEND"; while (t[n]) { title[n] = t[n]; ++n; } }
+            else for (; name[n] && n < 15u; ++n) title[n] = static_cast<char>(name[n] >= 'a' && name[n] <= 'z' ? name[n] - 32 : name[n]);
+            title[n] = 0;
+            op1f_paint_text(canvas, x, 7, title, dim, 1);
+            const bool hot = static_cast<int>(c) == turned_now && age < 1229;
+            op1f_paint_text(canvas, x, 17, caption, hot ? OP1F_COLOUR(0xff, 0xff, 0xff) : colour, 2);
+            if (c < 12u) {
+                const u32 count = FX::choices(k), at = P::rows[i][SHIFT + k];
+                for (u32 j = 0; j < count; ++j)
+                    op1f_paint_box(canvas, x + 5 * static_cast<int>(j), 34, 3, 3, j == at ? colour : dot);
+                if (k < 2u && FX::preset_count()) op1f_paint_text(canvas, x + 104 - (k ? 71 : 53), 32, k ? "shift=preset" : "shift=mix", dim, 1);
+            } else {
+                op1f_paint_box(canvas, x, 35, 100, 2, dot);
+                op1f_paint_box(canvas, x, 35, static_cast<int>(value > 100u ? 100u : value), 2, colour);
+            }
+        }
+    }
     static void legend(void* canvas, u32 base, u32 i, int turned_now, i32 age) {
         for (u32 k = 0; k < 4; ++k) {
             const u32 c = base + k;
@@ -324,6 +364,9 @@ struct Page {
         }
         const u32 turns = turn_count;
         if (turns != seen_turns) { seen_turns = turns; turned_age = 0; } else if (turned_age < (1 << 20)) turned_age += dt;
+        const u32 flips = row_flips;
+        if (flips != seen_flips) { seen_flips = flips; row_age = 0; } else if (row_age < (1 << 20)) row_age += dt;
+        const bool fresh_row = view_row && row_age < 307;   // about 0.3 s
         const u32 base = (view_row ? 8u : 0u) + (now->shift ? 4u : 0u);
         field_screen::Legend g;
         g.base = base;
@@ -387,9 +430,11 @@ struct Page {
         for (u32 k = 0; k < 4; ++k) { int v = 0; op1f_param_heard(FX::card(), FX::ask(), place, k, &v); sig = sig * 31u + static_cast<u32>(v); }
         const bool off = (how & static_cast<u32>(OP1F_SHOWN_OFF)) != 0;
         sig = sig * 31u + (off ? 1u : 0u);
+        sig = sig * 31u + (fresh_row ? 1u : 0u);
         if (sig != legend_sig[0] || sig != legend_sig[1] || (touched & 1)) {
             op1f_paint_block(now->canvas, 0, 0, field_screen::W, field_screen::BAND, px, field_screen::W, -1);
-            legend(now->canvas, base, i, g.turned, turned_age);
+            if (base >= 8u) row_legend(now->canvas, base, i, g.turned, turned_age, fresh_row);
+            else legend(now->canvas, base, i, g.turned, turned_age);
             // The effect switched off: said in the legend's corner, which is drawn again when it changes.
             if (off) op1f_paint_text(now->canvas, field_screen::W - 8 - 17, 31, "off", ink(field_screen::KNOB_INK[3]), 1);
         }
@@ -410,6 +455,9 @@ OP1F_EFFECT_PAGE_STATIC(volatile u32, shown_how);
 OP1F_EFFECT_PAGE_STATIC(volatile u32, view_row);
 OP1F_EFFECT_PAGE_STATIC(volatile u32, turned_control);
 OP1F_EFFECT_PAGE_STATIC(volatile u32, turn_count);
+OP1F_EFFECT_PAGE_STATIC(volatile u32, row_flips);
+OP1F_EFFECT_PAGE_STATIC(u32, seen_flips);
+OP1F_EFFECT_PAGE_STATIC(i32, row_age);
 template <class FX> volatile int Page<FX>::detent_rest[4];
 template <class FX> volatile u32 Page<FX>::turned[PLACES];
 template <class FX> volatile u32 Page<FX>::preset_index[PLACES];
