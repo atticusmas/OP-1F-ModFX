@@ -297,6 +297,24 @@ struct PitchRaw {
 };
 static_assert(sizeof(PitchRaw) == 60, "pitch_raw.s's offsets");
 extern "C" void chroma_pitch_raw(PitchRaw* a);
+// Howl's channel (howl_raw.s): the same words as howl's loop.
+struct HowlRaw {
+    i32* x;
+    i32 drive_q12, drive_limit, f, q, level, wet, band, low, floor, top, bottom;
+};
+static_assert(sizeof(HowlRaw) == 48, "howl_raw.s's offsets");
+extern "C" void chroma_howl_raw(HowlRaw* a);
+// Swirl's block (swirl_raw.s): the same words as swirl's loop.
+struct SwirlRaw {
+    i32* l;
+    i32* r;
+    i32* state;
+    i32 k, step, back, part, fed;
+    u32 count;
+    i32 floor;
+};
+static_assert(sizeof(SwirlRaw) == 40, "swirl_raw.s's offsets");
+extern "C" void chroma_swirl_raw(SwirlRaw* a);
 #endif
 
 struct Box {
@@ -499,6 +517,25 @@ struct Box {
             i32* x = channel[ch];
             // Short of full scale, so the left's can't overflow: a negative f would undo the damping, and it would scream.
             const i32 f = mul(place, ch ? 1900000000 + beat : 2080000000 - beat);
+#if defined(__bfin__)
+            HowlRaw hr;
+            hr.x = x;
+            hr.drive_q12 = drive.q12;
+            hr.drive_limit = drive.limit;
+            hr.f = f;
+            hr.q = q;
+            hr.level = level;
+            hr.wet = wet;
+            hr.band = a.band[ch];
+            hr.low = a.low[ch];
+            hr.floor = kMinimum + 1;
+            hr.top = kMaximum;
+            hr.bottom = kMinimum;
+            chroma_howl_raw(&hr);
+            a.band[ch] = hr.band;
+            a.low[ch] = hr.low;
+            continue;
+#endif
             i32 band = a.band[ch], low = a.low[ch];
             for (u32 i = 0; i < kN; ++i) {
                 const i32 in = gentle(drive.apply(x[i]));
@@ -671,6 +708,23 @@ struct Box {
         const i32 step = (target >> 6) - (m.ramp[1] >> 6);
         i32 k = m.ramp[1];
         Audio& a = m.audio;
+#if defined(__bfin__)
+        SwirlRaw sr;
+        sr.l = l;
+        sr.r = r;
+        sr.state = a.swirl[0][0];
+        sr.k = k;
+        sr.step = step;
+        sr.back = back;
+        sr.part = part;
+        sr.fed = a.swirl_back[0];
+        sr.count = count;
+        sr.floor = kMinimum + 1;
+        chroma_swirl_raw(&sr);
+        a.swirl_back[0] = sr.fed;
+        m.ramp[1] = target;
+        return;
+#endif
         i32 fed = a.swirl_back[0];
         for (u32 i = 0; i < kN; ++i) {
             k += step;

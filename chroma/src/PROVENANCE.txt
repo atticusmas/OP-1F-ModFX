@@ -6,8 +6,9 @@ fx.cpp differs from v1.9.3 for speed only: its output is the same, sample for sa
 Blackfin and with the portable arithmetic). The changes: sub as one saturating subtract held at -1 + 2^-31; the loops'
 feedback gains under one as one multiply; a line's taps in 16-bit samples; reads through a line's Book in three ways
 (raw, fresh with no fall, through the falls), the falls counted from the newest; Cloud's ring read by its Book instead
-of cleared while it waits; Back's, Dusk's and Tape's, Slice's and Cloud's raw frames and the driven stage in hand-written assembly
-(back_raw.s, echo_raw.s, slice_raw.s, cloud_raw.s, stage_raw.s, cass_raw.s, pitch_raw.s, new here). The Blackfin builds take the assembly; other builds the C beside it. These would
+of cleared while it waits; Back's, Dusk's and Tape's, Slice's and Cloud's raw frames, the driven stage, Cass, Pitch, Howl
+and Swirl in hand-written assembly (back_raw.s, echo_raw.s, slice_raw.s, cloud_raw.s, stage_raw.s, cass_raw.s,
+pitch_raw.s, howl_raw.s, swirl_raw.s, new here). The Blackfin builds take the assembly; other builds the C beside it. These would
 serve the OP-XY too, and could go into ModFX itself.
 
     LICENSE                blob 4880be3fe939b20920ce09b358b17f03289d63e0
